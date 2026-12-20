@@ -53,6 +53,7 @@ def compile_all(source, work):
 def build(source, out):
     work = ROOT / 'build/openh264-ce/obj'
     work.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     objects = compile_all(source, work)
     # merged.o only lists what is undefined: ld.lld -r breaks MIPS REL addends, so it is never linked.
     merged = work / 'merged.o'
