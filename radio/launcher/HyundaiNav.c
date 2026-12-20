@@ -41,14 +41,30 @@ static const WCHAR NAV_DIR[]=L"\\Storage Card\\LGENavi";
 static const WCHAR NAV_EXE[]=L"\\Storage Card\\LGENavi\\eXpedi_CE.exe";
 static const WCHAR NAV_ORIG[]=L"\\Storage Card\\LGENavi\\eXpedi_CE.orig.exe";
 static const WCHAR OWN_DIR[]=L"\\Storage Card\\HyundaiNav";
-/* Language of the texts on the screen: English while this file exists, otherwise Polish (logs are always English). */
+/* Launcher: English -> French -> Polish. Keep the existing English flag for older releases. */
 static const WCHAR EN_FILE[]=L"\\Storage Card\\HyundaiNav\\english.txt";static BOOL en;
 #define TR(p,e) (en?(e):(p))
 static void set_english(BOOL on){
  HANDLE h;en=on;
  if(on){h=CreateFileW(EN_FILE,GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0);if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}else DeleteFileW(EN_FILE);
 }
-
+#if NAV_MODE==1
+static const WCHAR FR_FILE[]=L"\\Storage Card\\HyundaiNav\\francais.txt";
+static BOOL fr;
+#define TR3(p,e,f) (fr?(f):TR(p,e))
+static void next_language(void){
+ if(fr){
+  if(!DeleteFileW(FR_FILE))return;
+  fr=FALSE;
+  set_english(FALSE);
+ }else if(en){
+  HANDLE h=CreateFileW(FR_FILE,GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0);
+  if(h==INVALID_HANDLE_VALUE)return;
+  CloseHandle(h);
+  fr=TRUE;
+ }else set_english(TRUE);
+}
+#endif
 /* ---- text helpers (no CRT) ---- */
 static DWORD wlen(const WCHAR*s){DWORD n=0;while(s[n])n++;return n;}
 static void wcpy(WCHAR*d,const WCHAR*s){while((*d++=*s++)!=0);}
@@ -141,7 +157,7 @@ static void nav_show(void){
 }
 static void go_out(void){
  PROCESS_INFORMATION pi;BOOL ok;HWND l;
- if(MessageBoxW(navw,TR(L"Przejsc do Windows CE?\r\nRadio (Lisa) zostanie zamkniete do restartu radia.",L"Go to Windows CE?\r\nThe radio program will be closed until the radio is restarted."),L"HyundaiNav",MB_YESNO)!=IDYES){note(L"Go out: cancelled");return;}
+ if(MessageBoxW(navw,TR3(L"Przejsc do Windows CE?\r\nRadio (Lisa) zostanie zamkniete do restartu radia.",L"Go to Windows CE?\r\nThe radio program will be closed until the radio is restarted.",L"Ouvrir Windows CE ?\r\nLa radio sera fermée jusqu'au redémarrage du poste."),L"HyundaiNav",MB_YESNO)!=IDYES){note(L"Go out: cancelled");return;}
  ctl->cmd_end++;
  ok=CreateProcessW(L"\\Windows\\explorer.exe",0,0,0,FALSE,0,0,0,0,&pi);if(ok){CloseHandle(pi.thread);CloseHandle(pi.process);}
  note(ok?L"Go out: explorer started":L"Go out: explorer FAILED");
@@ -187,18 +203,18 @@ static void fps_switch(void){
 }
 static BOOL inr(const RECT*r,LONG x,LONG y){return x>=r->left&&x<r->right&&y>=r->top&&y<r->bottom;}
 static const WCHAR*status_text(void){
- if(hint_on)return TR(L"Radio gra teraz z innego zrodla.\r\nAby sluchac muzyki z Android Auto, wybierz MEDIA - muzyka Bluetooth,\r\na potem wroc przyciskiem MAP.",L"The radio is playing another source.\r\nTo hear music from Android Auto choose MEDIA - Bluetooth audio,\r\nthen come back with the MAP button.");
- if(service&&!service_alive())return TR(L"Program Android Auto zakonczyl sie. Zrestartuj radio.",L"The Android Auto program has ended. Restart the radio.");
+ if(hint_on)return TR3(L"Radio gra teraz z innego zrodla.\r\nAby sluchac muzyki z Android Auto, wybierz MEDIA - muzyka Bluetooth,\r\na potem wroc przyciskiem MAP.",L"The radio is playing another source.\r\nTo hear music from Android Auto choose MEDIA - Bluetooth audio,\r\nthen come back with the MAP button.",L"Une autre source audio est active.\r\nPour la musique, sélectionnez MEDIA puis Audio Bluetooth.\r\nRevenez avec le bouton MAP.");
+ if(service&&!service_alive())return TR3(L"Program Android Auto zakonczyl sie. Zrestartuj radio.",L"The Android Auto program has ended. Restart the radio.",L"Android Auto s'est arrêté. Redémarrez le poste.");
  switch(ctl->state){
-  case CAR_LOADING:return TR(L"Uruchamiam Android Auto...",L"Starting Android Auto...");
-  case CAR_WAIT_PHONE:return TR(L"Podlacz telefon kablem USB.\r\nJesli jest juz podlaczony: odlacz i podlacz ponownie.",L"Connect the phone with a USB cable.\r\nIf it is connected already: unplug it and plug it in again.");
-  case CAR_PREPARE:return TR(L"Telefon wykryty, przygotowuje polaczenie...",L"Phone found, preparing the connection...");
-  case CAR_CONNECTING:return ctl->detail>1?TR(L"Lacze... Jesli to trwa: w telefonie otworz Android Auto,\r\nmenu: Wlacz serwer radioodtwarzacza.",L"Connecting... If this takes long: on the phone open Android Auto,\r\nmenu: Start head unit server."):TR(L"Lacze z telefonem...",L"Connecting to the phone...");
-  case CAR_LIVE:return TR(L"Android Auto polaczone, wlaczam obraz...",L"Android Auto connected, starting the picture...");
-  case CAR_ENDED:return ctl->detail==0?TR(L"Zakonczono. Raporty sa w telefonie (Pobrane/HyundaiRaporty).",L"Ended. The reports are on the phone (Download/HyundaiRaporty)."):TR(L"Zakonczono. Raporty NIE doszly do telefonu.",L"Ended. The reports did NOT reach the phone.");
-  case CAR_RETRY:return TR(L"Polaczenie przerwane, lacze ponownie...",L"Connection lost, connecting again...");
-  case CAR_REPLUG:return TR(L"Nie udalo sie polaczyc.\r\nOdlacz telefon i podlacz ponownie.",L"Could not connect.\r\nUnplug the phone and plug it in again.");
-  case CAR_ERROR:return ctl->detail==1?TR(L"Inny program Android Auto jest juz zaladowany. Zrestartuj radio.",L"Another Android Auto program is already loaded. Restart the radio."):ctl->detail==90?TR(L"Brak programu Android Auto na karcie radia.\r\nUruchom NavInstall.exe.",L"Android Auto is not on the radio.\r\nRun NavInstall.exe."):TR(L"Blad Android Auto. Zrestartuj radio.",L"Android Auto error. Restart the radio.");
+  case CAR_LOADING:return TR3(L"Uruchamiam Android Auto...",L"Starting Android Auto...",L"Démarrage d'Android Auto...");
+  case CAR_WAIT_PHONE:return TR3(L"Podlacz telefon kablem USB.\r\nJesli jest juz podlaczony: odlacz i podlacz ponownie.",L"Connect the phone with a USB cable.\r\nIf it is connected already: unplug it and plug it in again.",L"Branchez le téléphone en USB.\r\nS'il est déjà branché, débranchez-le puis rebranchez-le.");
+  case CAR_PREPARE:return TR3(L"Telefon wykryty, przygotowuje polaczenie...",L"Phone found, preparing the connection...",L"Téléphone détecté. Préparation de la connexion...");
+  case CAR_CONNECTING:return ctl->detail>1?TR3(L"Lacze... Jesli to trwa: w telefonie otworz Android Auto,\r\nmenu: Wlacz serwer radioodtwarzacza.",L"Connecting... If this takes long: on the phone open Android Auto,\r\nmenu: Start head unit server.",L"Connexion... Si l'attente se prolonge, ouvrez Android Auto\r\nsur le téléphone et démarrez le serveur de l'unité principale."):TR3(L"Lacze z telefonem...",L"Connecting to the phone...",L"Connexion au téléphone...");
+  case CAR_LIVE:return TR3(L"Android Auto polaczone, wlaczam obraz...",L"Android Auto connected, starting the picture...",L"Android Auto connecté. Affichage en cours...");
+  case CAR_ENDED:return ctl->detail==0?TR3(L"Zakonczono. Raporty sa w telefonie (Pobrane/HyundaiRaporty).",L"Ended. The reports are on the phone (Download/HyundaiRaporty).",L"Session terminée. Rapports dans Download/HyundaiRaporty."):TR3(L"Zakonczono. Raporty NIE doszly do telefonu.",L"Ended. The reports did NOT reach the phone.",L"Session terminée. Échec de l'envoi des rapports.");
+  case CAR_RETRY:return TR3(L"Polaczenie przerwane, lacze ponownie...",L"Connection lost, connecting again...",L"Connexion perdue. Nouvelle tentative...");
+  case CAR_REPLUG:return TR3(L"Nie udalo sie polaczyc.\r\nOdlacz telefon i podlacz ponownie.",L"Could not connect.\r\nUnplug the phone and plug it in again.",L"Échec de la connexion.\r\nDébranchez puis rebranchez le téléphone.");
+  case CAR_ERROR:return ctl->detail==1?TR3(L"Inny program Android Auto jest juz zaladowany. Zrestartuj radio.",L"Another Android Auto program is already loaded. Restart the radio.",L"Android Auto est déjà lancé. Redémarrez le poste."):ctl->detail==90?TR3(L"Brak programu Android Auto na karcie radia.\r\nUruchom NavInstall.exe.",L"Android Auto is not on the radio.\r\nRun NavInstall.exe.",L"Android Auto est absent du poste.\r\nLancez NavInstall.exe."):TR3(L"Blad Android Auto. Zrestartuj radio.",L"Android Auto error. Restart the radio.",L"Erreur Android Auto. Redémarrez le poste.");
  }
  return L"";
 }
@@ -222,15 +238,15 @@ static void paint(HWND w){
  if(menu){
   ui_tile(&b_jas,me,0,2);ui_tile(&b_lang,me,0,2);ui_tile(&b_fps,me,0,2);ui_tile(&b_aa,me,1,2);ui_tile(&b_ce,me,0,2);ui_tile(&b_hide,me,0,2);ui_tile(&b_end,me,0,2);ui_tile(&b_snd,me,0,2);ui_tile(&b_clk,me,ctl->clock_mode?1:0,2);ui_show(dc);
   ui_text(dc,34,6,150,54,L"Menu",0,FALSE,0x24);
-  ui_label(dc,&b_aa,L"Android Auto",TR(L"pokaz obraz z telefonu",L"show the phone picture"),TRUE);ui_label(dc,&b_ce,L"Windows CE (go out)",TR(L"zamyka radio do restartu",L"closes the radio until restart"),FALSE);
-  ui_label(dc,&b_hide,TR(L"Ukryj",L"Hide"),TR(L"wroc do radia",L"back to the radio"),FALSE);ui_label(dc,&b_end,TR(L"Zakoncz AA",L"End AA"),TR(L"i wyslij raporty do telefonu",L"and send reports to the phone"),FALSE);
-  ui_label(dc,&b_snd,ctl->audio_mode?TR(L"Dzwiek: B",L"Sound: B"):TR(L"Dzwiek: A",L"Sound: A"),ctl->audio_mode?TR(L"wszystko kanalem nawigacji",L"all on the navigation channel"):TR(L"muzyka na zrodle Bluetooth",L"music on the Bluetooth source"),FALSE);
-  ui_label(dc,&b_clk,ctl->clock_mode?TR(L"Czas z telefonu: wl.",L"Phone time: on"):TR(L"Czas z telefonu: wyl.",L"Phone time: off"),ctl->clock_mode?TR(L"ustawia zegar radia",L"sets the radio clock"):TR(L"zegar radia bez zmian",L"radio clock is left alone"),ctl->clock_mode!=0);
+  ui_label(dc,&b_aa,L"Android Auto",TR3(L"pokaz obraz z telefonu",L"show the phone picture",L"Afficher l'écran du téléphone"),TRUE);ui_label(dc,&b_ce,(fr?L"Windows CE":L"Windows CE (go out)"),TR3(L"zamyka radio do restartu",L"closes the radio until restart",L"Fermer la radio jusqu'au redémarrage"),FALSE);
+  ui_label(dc,&b_hide,TR3(L"Ukryj",L"Hide",L"Masquer"),TR3(L"wroc do radia",L"back to the radio",L"Revenir à la radio"),FALSE);ui_label(dc,&b_end,TR3(L"Zakoncz AA",L"End AA",L"Arrêter Android Auto"),TR3(L"i wyslij raporty do telefonu",L"and send reports to the phone",L"Envoyer les rapports au téléphone"),FALSE);
+  ui_label(dc,&b_snd,ctl->audio_mode?TR3(L"Dzwiek: B",L"Sound: B",L"Son B"):TR3(L"Dzwiek: A",L"Sound: A",L"Son A"),ctl->audio_mode?TR3(L"wszystko kanalem nawigacji",L"all on the navigation channel",L"Tout sur le canal du GPS"):TR3(L"muzyka na zrodle Bluetooth",L"music on the Bluetooth source",L"Musique sur la source Bluetooth"),FALSE);
+  ui_label(dc,&b_clk,ctl->clock_mode?TR3(L"Czas z telefonu: wl.",L"Phone time: on",L"Heure du tél."):TR3(L"Czas z telefonu: wyl.",L"Phone time: off",L"Heure locale"),ctl->clock_mode?TR3(L"ustawia zegar radia",L"sets the radio clock",L"Synchroniser l'heure du poste"):TR3(L"zegar radia bez zmian",L"radio clock is left alone",L"Conserver l'heure du poste"),ctl->clock_mode!=0);
 #ifdef NAV_TLO
-  ui_label(dc,&b_tlo,TR(L"Tlo",L"Look"),0,FALSE);
+  ui_label(dc,&b_tlo,TR3(L"Tlo",L"Look",L"Thème"),0,FALSE);
 #endif
-  ui_label(dc,&b_fps,ctl->video_30?TR(L"Kl/s: 30",L"FPS: 30"):TR(L"Kl/s: 60",L"FPS: 60"),0,FALSE);ui_label(dc,&b_lang,TR(L"English",L"Polski"),0,FALSE);
-  {WCHAR j[24];j[0]=0;wcat(j,TR(L"Jasnosc: ",L"Backlight: "));if(jas<0)wcat(j,TR(L"fabr.",L"std"));else if(JAS[jas]>=100)wcat(j,L"max");else{wdec(j,JAS[jas]);wcat(j,L"%");}ui_label(dc,&b_jas,j,0,FALSE);}
+  ui_label(dc,&b_fps,ctl->video_30?TR3(L"Kl/s: 30",L"FPS: 30",L"30 i/s"):TR3(L"Kl/s: 60",L"FPS: 60",L"60 i/s"),0,FALSE);ui_label(dc,&b_lang,TR3(L"English",L"Français",L"Polski"),0,FALSE);
+  {WCHAR j[24];j[0]=0;wcat(j,TR3(L"Jasnosc: ",L"Backlight: ",L"Lum. "));if(jas<0)wcat(j,TR3(L"fabr.",L"std",L"auto"));else if(JAS[jas]>=100)wcat(j,L"max");else{wdec(j,JAS[jas]);wcat(j,L"%");}ui_label(dc,&b_jas,j,0,FALSE);}
   status_at(dc,&p_info,2);
  }else{
   ui_tile(&p_status,me,0,2);ui_tile(&b_menu,me,0,2);ui_show(dc);
@@ -259,34 +275,34 @@ static const WCHAR TLO_EXE[]=L"\\Storage Card\\HyundaiNav\\Tlo\\HyundaiTlo.exe";
 static const WCHAR TLO_SEL[]=L"\\Storage Card\\HyundaiNav\\Tlo\\wybor.txt";      /* look in the files, one byte; none = factory */
 static const WCHAR TLO_BAD[]=L"\\Storage Card\\HyundaiNav\\Tlo\\zapis.txt";      /* exists while (or after) a write was not finished */
 static const RECT b_tlo={625,8,770,50},b_t[6]={{30,65,270,175},{280,65,520,175},{530,65,770,175},{30,185,270,295},{280,185,520,295},{530,185,770,295}},b_back={300,390,500,460};
-static const WCHAR t_id[]=L"ABCDE0";static const WCHAR*const t_name[2][6]={{L"Zachod slonca",L"Zorza",L"Grafit",L"Swieta",L"Terminal",L"Fabryczny"},{L"Sunset",L"Aurora",L"Graphite",L"Christmas",L"Terminal",L"Factory"}};
+static const WCHAR t_id[]=L"ABCDE0";static const WCHAR*const t_name[3][6]={{L"Zachod slonca",L"Zorza",L"Grafit",L"Swieta",L"Terminal",L"Fabryczny"},{L"Sunset",L"Aurora",L"Graphite",L"Christmas",L"Terminal",L"Factory"},{L"Crépuscule",L"Aurore",L"Graphite",L"Noël",L"Terminal",L"Origine"}};
 static BOOL tlo_menu;static TLOCTL*tc;static DWORD tlo_seq;static char tlo_sel='0';
 static char get_byte(const WCHAR*p){char c=0;DWORD n=0;HANDLE h=CreateFileW(p,GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(h==INVALID_HANDLE_VALUE)return 0;if(!ReadFile(h,&c,1,&n,0)||n!=1)c=0;CloseHandle(h);return c;}
 static void tlo_open(void){tlo_sel=get_byte(TLO_SEL);if(tlo_sel<'A'||tlo_sel>'E')tlo_sel='0';tlo_menu=TRUE;InvalidateRect(navw,0,TRUE);}
 static void tlo_choose(DWORD i){
  WCHAR c[2],s[400];PROCESS_INFORMATION pi;BOOL ok;
- s[0]=0;wcat(s,TR(L"Zapisac wyglad: ",L"Write this look: "));wcat(s,t_name[en][i]);
- wcat(s,TR(L"?\r\n\r\nEkrany radia zostana zamkniete, zapis potrwa do minuty.\r\nNIE WYLACZAJ ZAPLONU, az zobaczysz \"Gotowe\".\r\nPotem zrestartuj radio.",L"?\r\n\r\nThe radio screens will close, writing takes up to a minute.\r\nDO NOT SWITCH OFF THE IGNITION until you see \"Done\".\r\nThen restart the radio."));
- if(MessageBoxW(navw,s,TR(L"Wyglad radia",L"Look of the radio"),MB_YESNO)!=IDYES){note(L"Look: cancelled");return;}
+ s[0]=0;wcat(s,TR3(L"Zapisac wyglad: ",L"Write this look: ",L"Appliquer le thème "));wcat(s,t_name[fr?2:en][i]);
+ wcat(s,TR3(L"?\r\n\r\nEkrany radia zostana zamkniete, zapis potrwa do minuty.\r\nNIE WYLACZAJ ZAPLONU, az zobaczysz \"Gotowe\".\r\nPotem zrestartuj radio.",L"?\r\n\r\nThe radio screens will close, writing takes up to a minute.\r\nDO NOT SWITCH OFF THE IGNITION until you see \"Done\".\r\nThen restart the radio.",L" ?\r\n\r\nLa radio se fermera pendant une minute au maximum.\r\nNe coupez pas le contact avant le message de fin.\r\nRedémarrez ensuite le poste."));
+ if(MessageBoxW(navw,s,TR3(L"Wyglad radia",L"Look of the radio",L"Thème du poste"),MB_YESNO)!=IDYES){note(L"Look: cancelled");return;}
  ctl->cmd_end++;                                                   /* as Go Out: the Android Auto session ends */
  c[0]=t_id[i];c[1]=0;ok=CreateProcessW(TLO_EXE,c,0,0,FALSE,0,0,0,0,&pi);if(ok){CloseHandle(pi.thread);CloseHandle(pi.process);}
  note(ok?L"Look: program started":L"Look: program FAILED to start");
- if(!ok)MessageBoxW(navw,TR(L"Brak programu na karcie radia. Uruchom TloInstall.exe.",L"The program is not on the radio. Run TloInstall.exe."),TR(L"Wyglad radia",L"Look of the radio"),0);
+ if(!ok)MessageBoxW(navw,TR3(L"Brak programu na karcie radia. Uruchom TloInstall.exe.",L"The program is not on the radio. Run TloInstall.exe.",L"Programme absent du poste. Lancez TloInstall.exe."),TR3(L"Wyglad radia",L"Look of the radio",L"Thème du poste"),0);
 }
 /* Every button in the colours of its look: body, edge and the bar with the highlight colour. */
 static void tlo_paint(HDC dc){
- static const WCHAR*const big[2][6]={{L"Zachod slonca",L"Zorza",L"Grafit",L"Swieta",L"Terminal",L"Fabryczny"},{L"Sunset",L"Aurora",L"Graphite",L"Christmas",L"Terminal",L"Factory"}};
- static const WCHAR*const sub[2][6]={{L"fiolet i pomarancz",L"turkusowe przyciski",L"pomaranczowy akcent",L"czerwien i zloto",L"zielony ekran",L"oryginalne grafiki"},{L"purple and orange",L"turquoise buttons",L"orange accent",L"red and gold",L"green screen",L"original graphics"}};
+ static const WCHAR*const big[3][6]={{L"Zachod slonca",L"Zorza",L"Grafit",L"Swieta",L"Terminal",L"Fabryczny"},{L"Sunset",L"Aurora",L"Graphite",L"Christmas",L"Terminal",L"Factory"},{L"Crépuscule",L"Aurore",L"Graphite",L"Noël",L"Terminal",L"Origine"}};
+ static const WCHAR*const sub[3][6]={{L"fiolet i pomarancz",L"turkusowe przyciski",L"pomaranczowy akcent",L"czerwien i zloto",L"zielony ekran",L"oryginalne grafiki"},{L"purple and orange",L"turquoise buttons",L"orange accent",L"red and gold",L"green screen",L"original graphics"},{L"violet et orange",L"boutons turquoise",L"touches orange",L"rouge et or",L"écran vert",L"graphismes d’origine"}};
  DWORD i;RECT r;BOOL bad=GetFileAttributesW(TLO_BAD)!=0xffffffffUL;
  for(i=0;i<6;i++){BOOL now=(char)t_id[i]==tlo_sel;ui_tile(&b_t[i],i,now,now?5:2);
   if(now){r=b_t[i];r.left+=5;r.right-=5;r.top+=5;r.bottom-=5;ui_tile(&r,i,0,0);}
   r=b_t[i];r.left+=20;r.right-=20;r.top+=76;r.bottom-=12;ui_tile(&r,i,1,0);}
  ui_tile(&b_back,ui_slot(ui_look),0,2);ui_show(dc);
- ui_text(dc,34,6,600,54,TR(L"Wyglad ekranow radia",L"Look of the radio screens"),0,FALSE,0x24);
- for(i=0;i<6;i++){r=b_t[i];ui_text(dc,r.left,r.top+8,r.right,r.top+42,big[en][i],0,FALSE,0x25);ui_text(dc,r.left,r.top+45,r.right,r.top+69,sub[en][i],2,FALSE,0x25);
-  if((char)t_id[i]==tlo_sel)ui_text(dc,r.left,r.top+76,r.right,r.bottom-12,TR(L"wybrany",L"chosen"),2,TRUE,0x25);}
- ui_text(dc,20,320,780,385,bad?TR(L"UWAGA: ostatni zapis zostal przerwany.\r\nWybierz wyglad jeszcze raz albo Fabryczny.",L"WARNING: the last write was interrupted.\r\nChoose a look again, or Factory."):TR(L"Zmiana wymaga restartu radia.\r\nOryginalne grafiki zostaja w kopii: Fabryczny przywraca je w calosci.",L"A change needs a restart of the radio.\r\nThe original graphics are kept in a copy: Factory restores all of them."),2,FALSE,0x11);
- ui_label(dc,&b_back,TR(L"Wroc",L"Back"),0,FALSE);
+ ui_text(dc,34,6,600,54,TR3(L"Wyglad ekranow radia",L"Look of the radio screens",L"Thèmes du poste"),0,FALSE,0x24);
+ for(i=0;i<6;i++){r=b_t[i];ui_text(dc,r.left,r.top+8,r.right,r.top+42,big[fr?2:en][i],0,FALSE,0x25);ui_text(dc,r.left,r.top+45,r.right,r.top+69,sub[fr?2:en][i],2,FALSE,0x25);
+  if((char)t_id[i]==tlo_sel)ui_text(dc,r.left,r.top+76,r.right,r.bottom-12,TR3(L"wybrany",L"chosen",L"Actif"),2,TRUE,0x25);}
+ ui_text(dc,20,320,780,385,bad?TR3(L"UWAGA: ostatni zapis zostal przerwany.\r\nWybierz wyglad jeszcze raz albo Fabryczny.",L"WARNING: the last write was interrupted.\r\nChoose a look again, or Factory.",L"Écriture interrompue.\r\nChoisissez à nouveau un thème ou le réglage d'origine."):TR3(L"Zmiana wymaga restartu radia.\r\nOryginalne grafiki zostaja w kopii: Fabryczny przywraca je w calosci.",L"A change needs a restart of the radio.\r\nThe original graphics are kept in a copy: Factory restores all of them.",L"Redémarrez le poste après modification.\r\nLe thème d'origine restaure les graphismes sauvegardés."),2,FALSE,0x11);
+ ui_label(dc,&b_back,TR3(L"Wroc",L"Back",L"Retour"),0,FALSE);
 }
 static BOOL tlo_click(LONG x,LONG y){                  /* TRUE = handled */
  DWORD i;
@@ -331,7 +347,7 @@ static LRESULT nav_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
   if(tlo_click(x,y))return 0;
 #endif
   if(inr(&b_aa,x,y))nav_show();
-  else if(inr(&b_lang,x,y)){set_english(!en);note(en?L"Texts: English":L"Texts: Polish");InvalidateRect(navw,0,TRUE);}
+  else if(inr(&b_lang,x,y)){next_language();note(fr?L"Texts: French":en?L"Texts: English":L"Texts: Polish");InvalidateRect(navw,0,TRUE);}
   else if(inr(&b_ce,x,y))go_out();
   else if(inr(&b_hide,x,y)){note(L"Hide (menu)");nav_on=FALSE;apply();}
   else if(inr(&b_end,x,y)){note(L"End AA (menu)");ctl->cmd_end++;}
@@ -355,6 +371,7 @@ void WINAPI DiagEntry(void){
  if(!ctl){ctl=&ctl_dummy;log_line(L"Shared memory failed");}
  if(ctl->magic!=NAVCTL_MAGIC)ctl->magic=NAVCTL_MAGIC;
  ctl->audio_mode=GetFileAttributesW(SND_FILE)!=0xffffffffUL;ctl->clock_mode=GetFileAttributesW(CLK_FILE)!=0xffffffffUL;ctl->video_30=GetFileAttributesW(FPS_FILE)==0xffffffffUL;en=GetFileAttributesW(EN_FILE)!=0xffffffffUL;
+ fr=GetFileAttributesW(FR_FILE)!=0xffffffffUL;
  ctl->want_visible=0;seen_player=ctl->menu_player;seen_service=ctl->menu_service;seen_hint=ctl->hint;
 #ifdef NAV_TLO
  {HANDLE t=CreateFileMappingW(INVALID_HANDLE_VALUE,0,4,0,sizeof(TLOCTL),TLOCTL_NAME);tc=t?(TLOCTL*)MapViewOfFile(t,2,0,0,0):0;if(tc)tlo_seq=tc->seq;}

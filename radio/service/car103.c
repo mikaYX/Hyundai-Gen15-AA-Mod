@@ -4,6 +4,7 @@
  * process) exists only while the launcher wants it - the phone is told with VIDEO_FOCUS, the session stays up -
  * and the reports go to the phone when the user ends the session from the menu. The driver stays loaded until the
  * radio restarts, so this process never exits after activation. */
+#ifndef IX35_BRIDGE
 static NAVCTL car_dummy;static DWORD car_start_seen,car_pl,car_pl_t,car_pl_fail,car_user;
 static BYTE car_cfg[1024];static DWORD car_cfg_len;static BOOL car_step_tried;
 
@@ -113,6 +114,7 @@ static void car_usb_note(void){
  hf(L"USB device vendor: ",v);hf(L" product: ",p);field(L" interface: ",d->ifnum);field(L" reason (14 = phone taken, 12 = no file transfer interface): ",r);
  field(L" preflight (1 = ready, 0 = not bound): ",f);checkpoint();
 }
+#endif
 /* ---- one plugged-in phone: handshake to accessory mode ---- */
 static BOOL car_handshake(void){
  DWORD i,k;
@@ -142,6 +144,7 @@ static BOOL car_handshake(void){
  acc_sent=fetch(CAP_ACC,L"RELAY PIPES OPEN",FALSE)&&packet.acc.request_status==140;
  return acc_sent;
 }
+#ifndef IX35_BRIDGE
 /* Sessions on this cable until it is unplugged. */
 static void car_sessions(void){
  DWORD k,fails=0,auth;
@@ -214,3 +217,4 @@ static void car_main(void){
   quiet=0;
  }
 }
+#endif

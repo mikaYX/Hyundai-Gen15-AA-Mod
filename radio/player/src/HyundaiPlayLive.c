@@ -29,7 +29,17 @@ static const CLASS classes[]={
  {L"mp4demux.dll",{0x025be2e4,0x1787,0x4da4,{0xa5,0x85,0xc5,0xb2,0xb9,0xee,0xb5,0x7c}}}
 };
 static BOOL same(const WCHAR*a,const WCHAR*b){while(*a&&*b){WCHAR x=*a++,y=*b++;if(x>=L'A'&&x<=L'Z')x+=32;if(y>=L'A'&&y<=L'Z')y+=32;if(x!=y)return FALSE;}return !*a&&!*b;}
-static void fullpath(WCHAR*p,DWORD i){cp(p,base);cp(p+len(p),classes[i].dll);}
+static void fullpath(WCHAR*p,DWORD i){
+#ifdef IX35_THIRD_SERIES
+ if(i==0){cp(p,base);cp(p+len(p),L"IX35Dec3.dll");return;}
+#endif
+#ifdef IX35_VIDEO_DIAG
+ cp(p,L"\\Storage Card\\Hyundai147\\");
+#else
+ cp(p,base);
+#endif
+ cp(p+len(p),classes[i].dll);
+}
 static void child_test(void){WCHAR p[MAX_PATH],actual[MAX_PATH];HMODULE h;DWORD start,n,hr=0xffffffffU;void*factory=0;void**v;
  typedef LONG(*GETCLASS)(const GUID*,const GUID*,void**);typedef LONG(*CANUNLOAD)(void);typedef DWORD(*RELEASE)(void*);
  GETCLASS getclass;CANUNLOAD canunload;LONG unload;

@@ -1,0 +1,9 @@
+{
+  "name": "ix35-carplay-video-prototype",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "node-carplay": "4.1.0",
+    "usb": "2.17.0"
+  }
+}

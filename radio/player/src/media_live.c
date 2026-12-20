@@ -18,6 +18,18 @@ static LONG put(COM*p,DWORD slot,LONG value){return ((LONG(*)(COM*,LONG))p->v[sl
 #include "decoder_trace.c"
 static BOOL candidate_filter(DWORD index,HMODULE*h,COM**f){WCHAR p[MAX_PATH];COM*factory=0;LONG hr;typedef LONG(*GC)(const GUID*,const GUID*,COM**);GC gc;
  fullpath(p,index);add(L"Load candidate filter: ");add(p);add(L"\r\n");flush();*h=LoadLibraryW(p);field(L"Candidate load succeeded: ",*h!=0);field(L"Candidate load error: ",*h?0:GetLastError());flush();if(!*h)return FALSE;if(index==0){field(L"Private decoder trace installed: ",install_decoder_trace(*h));flush();}if(index==1){BOOL hooked=install_trace(*h);field(L"Private renderer trace installed: ",hooked);flush();if(!hooked&&display_mode!=0)return FALSE;}gc=(GC)GetProcAddressW(*h,L"DllGetClassObject");if(!gc)return FALSE;
+#ifdef IX35_THIRD_SERIES
+ if(index==0){
+  WCHAR actual[MAX_PATH];
+  DWORD n=GetModuleFileNameW(*h,actual,MAX_PATH);
+  BOOL local=n&&n<MAX_PATH&&same(actual,p);
+  field(L"V3 private path confirmed: ",local);flush();
+  if(!local||!decoder_iat)return FALSE;
+  DWORD check=*(volatile DWORD*)((BYTE*)gc-0x99ec8+0x7e190);
+  hexfield(L"V3 profile instruction: ",check);flush();
+  if(check!=0x240b0064)return FALSE;
+ }
+#endif
  hr=gc(&classes[index].id,&iid_factory,&factory);hexfield(L"Candidate factory HRESULT: ",(DWORD)hr);flush();if(hr<0||!factory)return FALSE;
  add(L"Before candidate CreateInstance / IBaseFilter\r\n");flush();hr=((LONG(*)(COM*,COM*,const GUID*,COM**))factory->v[3])(factory,0,&iid_basefilter,f);hexfield(L"Candidate CreateInstance HRESULT: ",(DWORD)hr);rel(factory);flush();return hr>=0&&*f;
 }
@@ -72,7 +84,13 @@ static LRESULT movie_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  if(msg==WM_LBUTTONUP&&(short)((DWORD)lp>>16)<48){field(L"User closed movie: ",1);flush();DestroyWindow(w);return 0;}
  if(msg==WM_CLOSE){DestroyWindow(w);return 0;}
  if(msg==WM_DESTROY){KillTimer(w,1);media_cleanup();PostQuitMessage(0);return 0;}
- if(msg==WM_PAINT){PAINTSTRUCT ps;HDC dc=BeginPaint(w,&ps);RECT body={0,0,800,480};RECT r={0,0,800,48};HBRUSH back=CreateSolidBrush(0);if(back){FillRect(dc,&body,back);DeleteObject(back);}if(!(raw_index==11&&live_geom==1)){HBRUSH brush=CreateSolidBrush(0x00402010);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}SetTextColor(dc,0x00ffffff);SetBkMode(dc,1);DrawTextW(dc,raw_index==11?L"ANDROID AUTO na zywo - dotknij ten pasek, aby zakonczyc":L"ANDROID AUTO (nagranie z telefonu) - dotknij tutaj, aby zamknac",-1,&r,0);}EndPaint(w,&ps);return 0;}
+ if(msg==WM_PAINT){PAINTSTRUCT ps;HDC dc=BeginPaint(w,&ps);RECT body={0,0,800,480};RECT r={0,0,800,48};HBRUSH back=CreateSolidBrush(0);if(back){FillRect(dc,&body,back);DeleteObject(back);}if(!(raw_index==11&&live_geom==1)){HBRUSH brush=CreateSolidBrush(0x00402010);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}SetTextColor(dc,0x00ffffff);SetBkMode(dc,1);DrawTextW(dc,
+#ifdef IX35_VIDEO_DIAG
+ case_names[10],
+#else
+ raw_index==11?L"ANDROID AUTO na zywo - dotknij ten pasek, aby zakonczyc":L"ANDROID AUTO (nagranie z telefonu) - dotknij tutaj, aby zamknac",
+#endif
+ -1,&r,0);}EndPaint(w,&ps);return 0;}
  return DefWindowProcW(w,msg,wp,lp);
 }
 static void media_main(DWORD index){WNDCLASS wc;MSG msg;LONG gm;raw_index=index;display_mode=index+1;zero(&wc,sizeof(wc));wc.proc=movie_proc;wc.instance=GetModuleHandleW(0);wc.name=L"HyundaiDiag27Movie";if(!RegisterClassW(&wc)){field(L"RegisterClass error: ",GetLastError());flush();return;}

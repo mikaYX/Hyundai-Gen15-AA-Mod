@@ -3,7 +3,11 @@
  * Retain process until reset. */
 #include <windows.h>
 #undef ExitProcess
+#ifdef IX35_BRIDGE
+#define ExitProcess(code) ((void)TerminateProcess((HANDLE)0x42,(code)))
+#else
 #define ExitProcess(code) ((void)TerminateProcess(GetCurrentProcess(),(code)))
+#endif
 #include "capture12.h"
 #include "diag103_path.h"
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
@@ -190,6 +194,7 @@ static BOOL bound_sample(DWORD reg,DWORD pin){
 static BOOL idle_sample(DWORD reg,DWORD pin){
  return packet.status==131&&packet.signature_count==11&&packet.registration==reg&&reg&&packet.pinned==pin&&pin&&packet.armed==1&&packet.retained==1&&packet.halted==1&&!packet.stopped&&packet.sample_valid==1&&!packet.control_busy&&!packet.bound_node&&!packet.accepting&&!packet.active&&packet.attaches==packet.detaches;
 }
+#ifndef IX35_BRIDGE
 #include "tls103.c"
 #include "aa103.c"
 #include "round103.c"
@@ -310,3 +315,4 @@ void WINAPI DiagEntry(void){
  if(prefix_busy)MessageBoxW(NULL,L"Poprzedni test jest nadal zaladowany w radiu (brak restartu). Nic nie uruchomiono. Zrestartuj radio: przytrzymaj EJECT, nacisnij i przekrec VOLUME. Potem uruchom HyundaiDiag103.exe ponownie.",L"Diag103 - najpierw restart radia",MB_OK);
  else MessageBoxW(NULL,saved?outpath:L"Incomplete report. No retry.",L"Diag103 - no activation",MB_OK);ExitProcess(0);
 }
+#endif

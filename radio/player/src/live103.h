@@ -6,7 +6,9 @@
  * DWORDs, the ring size divides 2^32. Built by MSVC (Diag) and clang (Play). */
 #ifndef LIVE103_H
 #define LIVE103_H
+#ifndef LIVE_MAP_NAME
 #define LIVE_MAP_NAME L"Hyundai103LiveRing"
+#endif
 #define LIVE_MAGIC 0x4556494CUL            /* 'LIVE' */
 #define LIVE_VERSION 1
 #define LIVE_VIDEO_BYTES 0x200000UL         /* 2 MiB */

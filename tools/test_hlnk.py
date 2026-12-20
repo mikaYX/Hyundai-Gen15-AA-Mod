@@ -85,8 +85,9 @@ def run_py(seed, total, word_p, drop_p):
 
 
 def java_peer(files_dir=None):
-    build = HERE / 'android' / 'build' / 'jvmtest'; build.mkdir(parents=True, exist_ok=True)
-    srcs = [str(HERE / f'android/src/pl/hyundai/relay/{n}.java') for n in ('Hlnk', 'FileSink', 'T')] + [str(HERE / 'android/test/HlnkPeer.java')]
+    build = HERE.parent / 'build' / 'jvmtest'; build.mkdir(parents=True, exist_ok=True)
+    phone = HERE.parent / 'phone'
+    srcs = [str(phone / f'src/pl/hyundai/relay/{n}.java') for n in ('Hlnk', 'FileSink', 'T')] + [str(phone / 'test/HlnkPeer.java')]
     subprocess.run(['javac', '-d', str(build)] + srcs, check=True)
     return subprocess.Popen(['java', '-cp', str(build), 'HlnkPeer'] + ([str(files_dir)] if files_dir else []),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

@@ -198,6 +198,9 @@ static __attribute__((noinline)) void raw_tick(void){DWORD now=GetTickCount(),n,
  hr=((LONG(*)(COM*,BYTE**))sample->v[3])(sample,&dst);cap=((LONG(*)(COM*))sample->v[4])(sample);if(hr<0||!dst||cap<0||n>(DWORD)cap){hr=(LONG)0x8004020d;goto fail;}
  raw_copy(dst,raw_file+p+8,n);hr=((LONG(*)(COM*,LONG))sample->v[12])(sample,(LONG)n);if(hr<0)goto fail;hr=((LONG(*)(COM*,void*,void*))sample->v[6])(sample,0,0);if(hr<0)goto fail;
  hr=((LONG(*)(COM*,BOOL))sample->v[8])(sample,flags!=0);if(hr<0)goto fail;hr=((LONG(*)(COM*,BOOL))sample->v[16])(sample,raw_sent==0);if(hr<0)goto fail;
+#ifdef IX35_SIXTH_SERIES
+ video_source_au=raw_sent+1;
+#endif
  hr=((LONG(*)(COM*,COM*))raw_mem->v[6])(raw_mem,sample);rel(sample);sample=0;if(hr<0)goto fail;raw_sent++;raw_offset=p+8+n;return;
  fail:rel(sample);raw_failed++;hexfield(L"Raw feed failure HRESULT: ",(DWORD)hr);field(L"Raw failed access unit: ",raw_sent);flush();
 }

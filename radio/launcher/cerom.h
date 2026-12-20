@@ -104,6 +104,7 @@ static void rom_unpack(DWORD a,DWORD n,BYTE*out,DWORD room){
  }
 }
 
+#ifndef IX35_ROM_READ_ONLY
 static DWORD up512(DWORD n){return (n+511)&~511UL;}
 static BYTE*pe_at(BYTE*f,DWORD rva){DWORD i,n=g16(f+134);for(i=0;i<n;i++){BYTE*s=f+376+40*i;DWORD v=g32(s+12);if(rva>=v&&rva-v<g32(s+16))return f+g32(s+20)+(rva-v);}rom_bad=TRUE;return f;}
 /* Module name -> PE file in memory (LocalAlloc); 0 = not found or damaged. */
@@ -168,3 +169,4 @@ static BOOL decoder_from_radio(const WCHAR*dst){
  }
  return FALSE;
 }
+#endif

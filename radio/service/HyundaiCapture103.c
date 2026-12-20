@@ -4,6 +4,12 @@
 #include <windows.h>
 #include "capture12.h"
 #include "diag103_path.h"
+#ifdef IX35_CARLINK_PIPE_TEST
+#include "carlink_usb.h"
+#endif
+#ifdef IX35_CARLINK_EXCHANGE
+#include "carlink_exchange.h"
+#endif
 #include "n39_snapshot.c"
 #include "n51_view.c"
 #include "rom_hashes.h"
@@ -223,7 +229,11 @@ static DWORD model_probe(DWORD node){DWORD result=0;N39_READER r={0,ep_read};N55
  InterlockedIncrement((LONG*)&active_callbacks);InterlockedIncrement((LONG*)&probe_calls);other_note(node);
  if(model_enter()){
   clear55(&d,node);
+#ifndef IX35_CARLINK_PIPE_TEST
   if(!model_is_revoked()&&!model_is_faulted()&&state&&ILCX(&state->enabled,1,1)==1)result=N55_MatchNodeDiag(&r,node,state->r.signature_count==11,&model_lifecycle,&d);
+#else
+  (void)r; /* This registration only observes. The dedicated client matches the Carlinkit. */
+#endif
   if((model_is_revoked()||model_is_faulted())&&result){result=0;d.reason=15;}
   record_diag(&d,probe_reason,&last_probe);model_leave();
  }else InterlockedIncrement((LONG*)&gate_misses);
@@ -381,23 +391,29 @@ static BOOL s98_prev_ok(DWORD i){
  if(i==1){v=p->data[0]|((DWORD)p->data[1]<<8);if(v!=1&&v!=2)return FALSE;}
  return TRUE;
 }
+static DWORD s98_prepare_queue(STATE*s){
+ CAP_AOA_REPORT*a=&s->r.aoa;DWORD flags;
+ if(!aoa_ready){
+  if(!hy_tid)return 145;
+  if(!rd(0xc0980bd4UL,&aoa_semA,4)||!rd(0xc0980bd0UL,&aoa_semB,4)||!rd(0xc0980bc8UL,&a->q2thread,4)||!rd(0xc0980bccUL,&flags,4))return 143;
+  a->semA=aoa_semA;a->semB=aoa_semB;a->q2flags=flags&255;
+  if(aoa_semA!=s->r.semaphore||!aoa_semB||aoa_semA==aoa_semB||!a->q2thread||(a->q2flags&0xE)!=6)return 143;
+  aoa_q2tid=hy_tid((HANDLE)a->q2thread);a->q2tid=aoa_q2tid;a->start_tid=hy_tid(GetCurrentThread());
+  if(!aoa_q2tid||aoa_q2tid==a->start_tid)return 145;
+  aoa_ready=1;
+ }
+ return 0;
+}
 static void s98_request(STATE*s,DWORD i){
- CAP_AOA_REPORT*a=&s->r.aoa;STEP98*st;N51_Input in;N50_View view;P77_Report pre;DWORD flags;void*task=0;
+ CAP_AOA_REPORT*a=&s->r.aoa;STEP98*st;N51_Input in;N50_View view;P77_Report pre;DWORD queue;void*task=0;
  a->last_request=i;a->request_status=150;
  if(i>=S98_STEPS)return;
  a->request_status=152;if(i!=a->next_step)return;
  a->request_status=153;if(!s98_prev_ok(i))return;
  a->request_status=141;
  if(stack_poisoned||!s->r.registration||!s->r.armed||session_halted||model_is_revoked()||model_is_faulted())return;
- if(!aoa_ready){
-  if(!hy_tid){a->request_status=145;return;}
-  if(!rd(0xc0980bd4UL,&aoa_semA,4)||!rd(0xc0980bd0UL,&aoa_semB,4)||!rd(0xc0980bc8UL,&a->q2thread,4)||!rd(0xc0980bccUL,&flags,4)){a->request_status=143;return;}
-  a->semA=aoa_semA;a->semB=aoa_semB;a->q2flags=flags&255;
-  if(aoa_semA!=s->r.semaphore||!aoa_semB||aoa_semA==aoa_semB||!a->q2thread||(a->q2flags&0xE)!=6){a->request_status=143;return;}
-  aoa_q2tid=hy_tid((HANDLE)a->q2thread);a->q2tid=aoa_q2tid;a->start_tid=hy_tid(GetCurrentThread());
-  if(!aoa_q2tid||aoa_q2tid==a->start_tid){a->request_status=145;return;}
-  aoa_ready=1;
- }
+ queue=s98_prepare_queue(s);
+ if(queue){a->request_status=queue;return;}
  if(!lock_stack(s,146)){a->request_status=146;return;}
  if(model_enter()){
   s98_input(&in);
@@ -442,7 +458,11 @@ typedef void (*NATIVE_BULK)(DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,NATIVE_CB)
 typedef void (*NATIVE_PIPE)(DWORD);
 static DWORD acc_probe(DWORD);static DWORD acc_attach(DWORD);static DWORD acc_detach(DWORD);
 static const DWORD acc_ops[9]={(DWORD)&acc_probe,(DWORD)&acc_attach,(DWORD)&acc_detach,0,0,0,0,0,0};
+#ifdef IX35_CARLINK_PIPE_TEST
+static const BYTE acc_name[]="hy_carlink_test";
+#else
 static const BYTE acc_name[]="hy_aoa_accessory";
+#endif
 static volatile LONG acc_gate,acc_active;
 static DWORD acc_reg,acc_reg_rc,acc_state,acc_node,acc_usb,acc_iface,acc_attaches,acc_detaches;
 static DWORD acc_probe_calls,acc_probe_match,acc_last_reason,acc_ep_in,acc_ep_out,acc_mps_in,acc_mps_out;
@@ -451,20 +471,49 @@ static DWORD acc_open_in_rc,acc_open_out_rc,acc_pipe_in,acc_pipe_out,acc_closed,
 static BYTE acc_ifdesc[12],acc_epdesc[16];
 typedef struct {volatile LONG state;DWORD xfer,submit,status,actual,length,seq,cb_sum,xi,xp[4];DWORD wrapper[3];BYTE*buf;void*task;BYTE data[16384];} ACC_XFER;
 static volatile LONG acc_tasks_made,acc_tasks_freed;
+#ifdef IX35_CARLINK_EXCHANGE
+static DWORD carlink_reading_body,carlink_read_size=16,carlink_message_type,carlink_reads;
+static void carlink_body_task(void*);
+static DWORD acc_enqueue(ACC_XFER*,void (*)(void*));
+#endif
 static __declspec(align(4096)) BYTE acc_in_page[4096];static __declspec(align(4096)) BYTE acc_out_page[4096];
 static volatile DWORD page_mode,cross_in,cross_out,endal_mode,endal_shifted,endal_noroom;
 static ACC_XFER acc_in,acc_out;
+#ifdef IX35_CARLINK_VIDEO
+static ACC_XFER carlink_beat;
+static __declspec(align(4096)) BYTE carlink_beat_page[4096];
+static DWORD carlink_body_remaining,carlink_body_offset;
+#endif
 /* AA control channel, plain single frame: VERSION_REQUEST v1.1 (aasdk). */
 static const BYTE aa_version_request[10]={0x00,0x03,0x00,0x06,0x00,0x01,0x00,0x01,0x00,0x01};
 static BOOL acc_enter(void){return ILCX(&acc_gate,1,0)==0;}
 static void acc_leave(void){ILCX(&acc_gate,0,1);}
 /* Read-only match of the AOA interface: 18D1:2D00/2D01, IF0, FF/FF/00, two bulk endpoints. */
-static DWORD acc_match(DWORD node,DWORD*usb,DWORD*iface,DWORD*in,DWORD*out,DWORD*mi,DWORD*mo){
+static DWORD acc_match(DWORD node,DWORD owner,DWORD*usb,DWORD*iface,DWORD*in,DWORD*out,DWORD*mi,DWORD*mo){
  DWORD raw[17],iv[12],ifp,ent[4],i,dir;BYTE d[9],e[7];
- acc_last_reason=1;if(!rd(node,raw,sizeof(raw))||raw[0]||raw[6]!=1||!raw[9]||(raw[9]&3)||!rd(raw[9],iv,sizeof(iv)))return 0;
+#ifdef IX35_CARLINK_PIPE_TEST
+ BYTE dev[18],config[CAP_CONFIG_MAX];
+ DWORD config_ptr,config_size;
+ CarlinkEndpoints endpoints;
+#endif
+ acc_last_reason=1;if(!rd(node,raw,sizeof(raw))||raw[0]!=owner||raw[6]!=1||!raw[9]||(raw[9]&3)||!rd(raw[9],iv,sizeof(iv)))return 0;
+#ifdef IX35_CARLINK_PIPE_TEST
+ acc_last_reason=2;if(iv[0]!=2||iv[1]!=1||iv[2]!=0||iv[3]!=0x1314||iv[4]!=0x1521)return 0;
+ if(!iv[6]||(iv[6]&3)||!rd(iv[6]+0x40,dev,sizeof(dev))||
+    !rd(iv[6]+0x54,&config_ptr,4)||!rd(config_ptr,config,9))return 0;
+ config_size=config[2]|((DWORD)config[3]<<8);
+ if(config_size<32||config_size>sizeof(config)||!rd(config_ptr,config,config_size)||
+    !CarlinkSelectEndpoints(dev,sizeof(dev),config,config_size,&endpoints))return 0;
+#else
  acc_last_reason=2;if(iv[0]!=2||iv[1]!=1||iv[2]!=0||iv[3]!=0x18d1||(iv[4]!=0x2d00&&iv[4]!=0x2d01))return 0;
+#endif
  acc_last_reason=3;if(!iv[6]||(iv[6]&3)||!iv[7]||(iv[7]&3)||!rd(iv[7]+8,&ifp,4)||!ifp||!rd(ifp,d,9))return 0;
- if(d[0]!=9||d[1]!=4||d[2]!=0||d[3]!=0||d[4]!=2||d[5]!=0xff||d[6]!=0xff||d[7]!=0)return 0;
+ if(d[0]!=9||d[1]!=4||d[2]!=0||d[3]!=0||d[4]!=2||d[5]!=0xff||d[7]!=0)return 0;
+#ifdef IX35_CARLINK_PIPE_TEST
+ if(d[6]!=0xf0)return 0;
+#else
+ if(d[6]!=0xff)return 0;
+#endif
  acc_last_reason=4;if(!rd(iv[7]+20,&ent[0],4)||!ent[0]||(ent[0]&3)||!rd(ent[0],ent,16))return 0;
  *in=*out=0;
  for(i=0;i<2;i++){
@@ -473,16 +522,26 @@ static DWORD acc_match(DWORD node,DWORD*usb,DWORD*iface,DWORD*in,DWORD*out,DWORD
   for(dir=0;dir<7;dir++)acc_epdesc[8*i+dir]=e[dir];
  }
  acc_last_reason=5;if(!*in||!*out||!*mi||*mi>512||!*mo)return 0;
+#ifdef IX35_CARLINK_PIPE_TEST
+ if(*in!=endpoints.input||*out!=endpoints.output||
+    *mi!=endpoints.input_packet||*mo!=endpoints.output_packet)return 0;
+#endif
  for(i=0;i<9;i++)acc_ifdesc[i]=d[i];
  *usb=iv[6];*iface=iv[7];acc_last_reason=6;return 1;
 }
 /* Only after START was accepted by the phone's EP0 (USB98 step 7). */
-static BOOL acc_expected(void){LONG st=ILCX(&s98[S98_STEPS-1].state,0,0);return st==S98_SUBMITTED||st==S98_DONE;}
+static BOOL acc_expected(void){
+#ifdef IX35_CARLINK_PIPE_TEST
+ return state&&state->r.armed&&state->r.registration&&!session_halted;
+#else
+ LONG st=ILCX(&s98[S98_STEPS-1].state,0,0);return st==S98_SUBMITTED||st==S98_DONE;
+#endif
+}
 static DWORD acc_probe(DWORD node){
  DWORD r=0,u,f,i,o,a,b;
  InterlockedIncrement((LONG*)&acc_active);acc_probe_calls++;
  if(acc_enter()){
-  if(acc_state==ACC_IDLE&&acc_expected()&&!stack_poisoned&&acc_match(node,&u,&f,&i,&o,&a,&b)){r=1;acc_probe_match++;}
+  if(acc_state==ACC_IDLE&&acc_expected()&&!stack_poisoned&&acc_match(node,0,&u,&f,&i,&o,&a,&b)){r=1;acc_probe_match++;}
   acc_leave();
  }
  InterlockedDecrement((LONG*)&acc_active);return r;
@@ -491,7 +550,7 @@ static DWORD acc_attach(DWORD node){
  DWORD r=8,u,f,i,o,a,b;
  InterlockedIncrement((LONG*)&acc_active);
  if(acc_enter()){
-  if(acc_state==ACC_IDLE&&acc_expected()&&!stack_poisoned&&acc_match(node,&u,&f,&i,&o,&a,&b)){
+  if(acc_state==ACC_IDLE&&acc_expected()&&!stack_poisoned&&acc_match(node,0,&u,&f,&i,&o,&a,&b)){
    acc_node=node;acc_usb=u;acc_iface=f;acc_ep_in=i;acc_ep_out=o;acc_mps_in=a;acc_mps_out=b;
    acc_attaches++;acc_state=ACC_BOUND;r=0;
   }
@@ -508,14 +567,24 @@ static DWORD acc_detach(DWORD node){
    if(acc_pipe_out)((NATIVE_PIPE)0xc094fdf8UL)(acc_pipe_out);
    if(acc_pipe_in)((NATIVE_PIPE)0xc094e23cUL)(acc_pipe_in);
    if(acc_pipe_out)((NATIVE_PIPE)0xc094e23cUL)(acc_pipe_out);
-   acc_closed=(acc_pipe_in?1:0)|(acc_pipe_out?2:0)|4;acc_pipe_in=acc_pipe_out=0;
+#ifdef IX35_CARLINK_PIPE_TEST
+   acc_closed|=(acc_pipe_in?1:0)|(acc_pipe_out?2:0)|4;
+#else
+   acc_closed=(acc_pipe_in?1:0)|(acc_pipe_out?2:0)|4;
+#endif
+   acc_pipe_in=acc_pipe_out=0;
    acc_detaches++;acc_state=ACC_GONE;
   }else acc_state=ACC_FAULT;
   acc_leave();
  }else acc_state=ACC_FAULT;
  InterlockedDecrement((LONG*)&acc_active);return 0;
 }
-static ACC_XFER*acc_find(DWORD ctx){return ctx==(DWORD)&acc_in?&acc_in:ctx==(DWORD)&acc_out?&acc_out:0;}
+static ACC_XFER*acc_find(DWORD ctx){
+#ifdef IX35_CARLINK_VIDEO
+ if(ctx==(DWORD)&carlink_beat)return &carlink_beat;
+#endif
+ return ctx==(DWORD)&acc_in?&acc_in:ctx==(DWORD)&acc_out?&acc_out:0;
+}
 static void acc_callback(DWORD x,DWORD ctx,DWORD status){
  ACC_XFER*t=acc_find(ctx);LONG now;
  if(!t)return;
@@ -548,8 +617,25 @@ static void acc_submit(ACC_XFER*t,DWORD pipe,DWORD len,DWORD flags){
  rc=((NATIVE_SUBMIT)0xc094f0f8UL)(x);t->submit=rc;
  ILCX(&t->state,(rc==0||rc==2)?S98_SUBMITTED:S98_SUBMIT_FAIL,S98_RUNNING);
 }
+#ifdef IX35_CARLINK_PIPE_TEST
+static int carlink_native_open(void*context,uint8_t address,uintptr_t*pipe){
+ DWORD handle=0,rc;
+ rc=((NATIVE_OPEN)0xc094ef48UL)(*(DWORD*)context,address,1,&handle);
+ if(address&0x80)acc_open_in_rc=rc;
+ else acc_open_out_rc=rc;
+ *pipe=handle;
+ return rc==0&&handle!=0;
+}
+static void carlink_native_close(void*context,uintptr_t pipe){
+ (void)context;
+ ((NATIVE_PIPE)0xc094e23cUL)((DWORD)pipe);
+}
+#endif
 static void acc_task(void*ctx){
- DWORD a,b,tid,k;
+ DWORD a,b,tid;
+#ifndef IX35_CARLINK_PIPE_TEST
+ DWORD k;
+#endif
  if(ctx!=(void*)&acc_in)return;
  tid=hy_tid?hy_tid(GetCurrentThread()):0;acc_guard_tid=tid;
  a=WaitForSingleObject((HANDLE)aoa_semA,0);if(a==WAIT_OBJECT_0)ReleaseSemaphore((HANDLE)aoa_semA,1,NULL);
@@ -559,6 +645,39 @@ static void acc_task(void*ctx){
  if(stack_poisoned||!acc_enter()){acc_guard_gate=2;ILCX(&acc_in.state,S98_GUARD_FAIL,S98_QUEUED);return;}
  acc_guard_gate=1;
  if(acc_state!=ACC_BOUND||acc_active||!acc_registered()){acc_guard_gate=5;ILCX(&acc_in.state,S98_CHECK_FAIL,S98_QUEUED);acc_leave();return;}
+#ifdef IX35_CARLINK_PIPE_TEST
+ {
+  DWORD usb=0,iface=0,in=0,out=0,mi=0,mo=0;
+  CarlinkEndpoints endpoints;
+  CarlinkPipes pipes={0,0};
+  CarlinkPipeOps ops={&iface,carlink_native_open,carlink_native_close};
+  BOOL opened=FALSE;
+  if(acc_expected()&&acc_match(acc_node,acc_reg,&usb,&iface,&in,&out,&mi,&mo)&&
+     usb==acc_usb&&iface==acc_iface&&in==acc_ep_in&&out==acc_ep_out&&mi==acc_mps_in&&mo==acc_mps_out){
+   endpoints.input=(uint8_t)in;endpoints.output=(uint8_t)out;
+   endpoints.input_packet=(uint16_t)mi;endpoints.output_packet=(uint16_t)mo;
+   acc_open_in_rc=acc_open_out_rc=0xffffffffUL;
+   opened=CarlinkOpenPipes(&ops,&endpoints,&pipes);
+   if(opened){
+#ifdef IX35_CARLINK_EXCHANGE
+    DWORD i;
+    acc_pipe_in=(DWORD)pipes.input;acc_pipe_out=(DWORD)pipes.output;
+    page_mode=1;crf_mode=hy_crf!=0;
+    acc_out.buf=acc_out_page;
+    for(i=0;i<sizeof(carlink_open_request);i++)acc_out.buf[i]=carlink_open_request[i];
+    acc_submit(&acc_in,acc_pipe_in,16,4);
+    if(acc_in.state==S98_SUBMITTED||acc_in.state==S98_DONE){
+     ILCX(&acc_out.state,S98_QUEUED,S98_IDLE);
+     acc_submit(&acc_out,acc_pipe_out,sizeof(carlink_open_request),0);
+    }
+#else
+    CarlinkClosePipes(&ops,&pipes);acc_closed|=3;
+#endif
+   }
+  }
+  ILCX(&acc_in.state,opened?S98_DONE:S98_CHECK_FAIL,S98_QUEUED);
+ }
+#else
  acc_open_in_rc=((NATIVE_OPEN)0xc094ef48UL)(acc_iface,acc_ep_in,1,&acc_pipe_in);
  if(acc_open_in_rc){acc_pipe_in=0;ILCX(&acc_in.state,S98_CHECK_FAIL,S98_QUEUED);acc_leave();return;}
  acc_open_out_rc=((NATIVE_OPEN)0xc094ef48UL)(acc_iface,acc_ep_out,1,&acc_pipe_out);
@@ -572,11 +691,79 @@ static void acc_task(void*ctx){
   ILCX(&acc_out.state,S98_QUEUED,S98_IDLE);
   acc_submit(&acc_out,acc_pipe_out,sizeof(aa_version_request),0);}
  }
+#endif
  acc_leave();
 }
 static void acc_request(STATE*s){
  void*task=0;DWORD rc;
- acc_request_status=160;if(acc_requested)return;
+ acc_request_status=160;
+#ifdef IX35_CARLINK_PIPE_TEST
+ if(!acc_expected())return;
+#endif
+#ifdef IX35_CARLINK_EXCHANGE
+ if(acc_requested){
+#ifdef IX35_CARLINK_VIDEO
+#ifdef IX35_CARLINK_DISPLAY
+  if(carlink_reads>=384||stack_poisoned||!lock_stack(s,162))return;
+#else
+  if(carlink_reads>=192||stack_poisoned||!lock_stack(s,162))return;
+#endif
+#else
+  if(carlink_reads>=24||stack_poisoned||!lock_stack(s,162))return;
+#endif
+  if(acc_enter()){
+   if(acc_state==ACC_BOUND&&acc_registered()&&acc_pipe_in&&acc_pipe_out&&
+      acc_in.state==S98_DONE&&!acc_in.status&&acc_out.state==S98_DONE&&
+      !acc_out.status&&acc_out.actual==sizeof(carlink_open_request)){
+    BOOL advance=FALSE;
+    if(carlink_reading_body){
+#ifdef IX35_CARLINK_VIDEO
+     if(acc_in.actual==carlink_read_size&&carlink_read_size<=carlink_body_remaining){
+      carlink_body_remaining-=carlink_read_size;
+      carlink_body_offset+=carlink_read_size;
+      carlink_reading_body=carlink_body_remaining!=0;
+      carlink_read_size=carlink_reading_body?
+       (carlink_body_remaining>4096?4096:carlink_body_remaining):16;
+      advance=TRUE;
+     }
+#else
+     if(acc_in.actual==carlink_read_size&&carlink_message_type!=1){
+      carlink_reading_body=0;carlink_read_size=16;advance=TRUE;
+     }
+#endif
+    }else{
+     if(crf_mode&&acc_in.actual==16)hy_crf(acc_in.buf,16,1);
+     if(carlink_message_header(acc_in.buf,acc_in.actual)){
+      DWORD length=carlink_word(acc_in.buf+4);
+      carlink_message_type=carlink_word(acc_in.buf+8);
+      if(carlink_message_type!=1||length==28){
+       carlink_reading_body=length!=0;carlink_read_size=length?length:16;advance=TRUE;
+#ifdef IX35_CARLINK_VIDEO
+       carlink_body_remaining=length;carlink_body_offset=0;
+       if(carlink_read_size>4096)carlink_read_size=4096;
+#endif
+      }
+     }
+    }
+    if(advance){
+     ILCX(&acc_in.state,S98_QUEUED,S98_DONE);
+     acc_request_status=acc_enqueue(&acc_in,carlink_body_task);
+     if(acc_request_status==140)carlink_reads++;
+     else ILCX(&acc_in.state,S98_CHECK_FAIL,S98_QUEUED);
+    }
+   }
+   acc_leave();
+  }
+  if(!unlock_stack(s))acc_request_status=147;
+  return;
+ }
+#else
+ if(acc_requested)return;
+#endif
+#ifdef IX35_CARLINK_PIPE_TEST
+ rc=s98_prepare_queue(s);
+ if(rc){acc_request_status=rc;return;}
+#endif
  acc_request_status=161;if(acc_state!=ACC_BOUND||!aoa_ready||stack_poisoned||!s->r.registration)return;
  acc_requested=1;
  if(!lock_stack(s,162)){acc_request_status=162;return;}
@@ -629,6 +816,18 @@ static void acc_recv_task(void*ctx){
  if(ILCX(&acc_in.state,0,0)==S98_QUEUED&&acc_guard_ok(&acc_in)){acc_submit(&acc_in,acc_pipe_in,sizeof(acc_in.data),4);acc_leave();}
  if(tk){((TASK_FREE)0xc0949818UL)(tk);InterlockedIncrement(&acc_tasks_freed);}
 }
+#ifdef IX35_CARLINK_EXCHANGE
+static void carlink_body_task(void*ctx){
+ void*task;
+ if(ctx!=(void*)&acc_in)return;
+ task=acc_in.task;acc_in.task=0;
+ if(acc_in.state==S98_QUEUED&&acc_guard_ok(&acc_in)){
+  acc_submit(&acc_in,acc_pipe_in,carlink_read_size,4);
+  acc_leave();
+ }
+ if(task){((TASK_FREE)0xc0949818UL)(task);InterlockedIncrement((LONG*)&acc_tasks_freed);}
+}
+#endif
 /* Caller holds A. */
 static DWORD acc_enqueue(ACC_XFER*t,void (*fn)(void*)){
  void*task=0;
@@ -637,6 +836,37 @@ static DWORD acc_enqueue(ACC_XFER*t,void (*fn)(void*)){
  if(((TASK_ENQUEUE)0xc0948ec4UL)(task,0,fn,t)){t->task=0;((TASK_FREE)0xc0949818UL)(task);InterlockedIncrement(&acc_tasks_freed);return 164;}
  return 140;
 }
+#ifdef IX35_CARLINK_VIDEO
+static void carlink_heartbeat_task(void *ctx){
+ void *task;
+ if(ctx!=(void*)&carlink_beat)return;
+ task=carlink_beat.task;carlink_beat.task=0;
+ if(carlink_beat.state==S98_QUEUED&&acc_guard_ok(&carlink_beat)){
+  acc_submit(&carlink_beat,acc_pipe_out,sizeof(carlink_heartbeat),0);
+  acc_leave();
+ }
+ if(task){((TASK_FREE)0xc0949818UL)(task);InterlockedIncrement((LONG*)&acc_tasks_freed);}
+}
+
+static void carlink_request_heartbeat(STATE *s){
+ DWORD i;
+ LONG previous;
+ if(!acc_expected()||stack_poisoned||!lock_stack(s,162))return;
+ if(acc_enter()){
+  previous=carlink_beat.state;
+  if(acc_state==ACC_BOUND&&acc_pipe_out&&acc_registered()&&acc_out.state==S98_DONE&&
+     (previous==S98_IDLE||previous==S98_DONE)){
+   carlink_beat.buf=carlink_beat_page;
+   for(i=0;i<sizeof(carlink_heartbeat);i++)carlink_beat.buf[i]=carlink_heartbeat[i];
+   ILCX(&carlink_beat.state,S98_QUEUED,previous);
+   if(acc_enqueue(&carlink_beat,carlink_heartbeat_task)!=140)
+    ILCX(&carlink_beat.state,S98_CHECK_FAIL,S98_QUEUED);
+  }
+  acc_leave();
+ }
+ unlock_stack(s);
+}
+#endif
 /* USB103 v8, CAP_CACHE: data integrity of the accessory bulk buffers (radio v7:
  * TLS records arrive whole and in order, yet some fail the GCM tag -> payload
  * corrupted between the USB controller and our copy). The MIPS caches are not
@@ -708,7 +938,21 @@ static void acc_sample(STATE*s){
  r->open_in_rc=acc_open_in_rc;r->open_out_rc=acc_open_out_rc;r->pipe_in=acc_pipe_in;r->pipe_out=acc_pipe_out;
  r->xin=acc_in.xfer;r->xout=acc_out.xfer;r->in_state=(DWORD)acc_in.state;r->in_submit=acc_in.submit;r->in_status=acc_in.status;r->in_actual=acc_in.actual;
  r->out_state=(DWORD)acc_out.state;r->out_submit=acc_out.submit;r->out_status=acc_out.status;r->out_actual=acc_out.actual;r->closed=acc_closed;
- for(k=0;k<12;k++)r->ifdesc[k]=acc_ifdesc[k];for(k=0;k<16;k++)r->epdesc[k]=acc_epdesc[k];for(k=0;k<64;k++)r->reply[k]=(acc_in.buf?acc_in.buf:acc_in.data)[k];
+ for(k=0;k<12;k++)r->ifdesc[k]=acc_ifdesc[k];for(k=0;k<16;k++)r->epdesc[k]=acc_epdesc[k];
+#ifdef IX35_CARLINK_EXCHANGE
+ for(k=0;k<64;k++)r->reply[k]=0;
+ if(acc_in.state==S98_DONE&&!acc_in.status&&acc_in.actual==carlink_read_size&&
+    (!carlink_reading_body||(carlink_message_type==1&&carlink_read_size==28)
+#ifdef IX35_CARLINK_VIDEO
+     ||(!carlink_body_offset&&(carlink_message_type==2||carlink_message_type==6))
+#endif
+    )){
+  if(crf_mode)hy_crf(acc_in.buf,acc_in.actual,1);
+  for(k=0;k<acc_in.actual&&k<64;k++)r->reply[k]=acc_in.buf[k];
+ }
+#else
+ for(k=0;k<64;k++)r->reply[k]=(acc_in.buf?acc_in.buf:acc_in.data)[k];
+#endif
  unlock_stack(s);
 }
 /* USB103 v3, CAP_ROUND: prepare the next attempt with the same driver load
@@ -757,7 +1001,7 @@ static void arm(STATE*s,const WCHAR*pin_path){
  if(!verify(s))return;
  /* Never load a caller-selected DLL: establish the actual loaded module path first. */
  len=GetModuleFileNameW(instance,loaded_path,MAX_PATH);
- if(!len||len>=MAX_PATH||!path_valid(loaded_path,len,L"HyundaiCapture103.dll")||!path_eq(loaded_path,pin_path)){s->r.status=113;return;}
+ if(!len||len>=MAX_PATH||!path_valid(loaded_path,len,HY_CAPTURE_DLL)||!path_eq(loaded_path,pin_path)){s->r.status=113;return;}
  pin=LoadKernelLibrary(loaded_path);
  if(!pin){s->r.status=110;s->r.last_error=GetLastError();return;}
  if(pin!=instance){FreeLibrary(pin);s->r.status=111;return;}
@@ -838,6 +1082,25 @@ static BOOL stop(STATE*s){
  s->r.stopped=1;s->r.stop_tick=GetTickCount();s->r.status=20;return TRUE;
 }
 BOOL WINAPI CAP_IOControl(DWORD,DWORD,void*,DWORD,void*,DWORD,DWORD*);
+#ifdef IX35_CARLINK_DISPLAY
+static BOOL carlink_copy_video(void *output,DWORD size,DWORD *returned){
+ BOOL ok=FALSE;
+ DWORD length=0;
+ if(!output||!returned||!state||!acc_expected()||ILCX(&control,1,0))return FALSE;
+ if(lock_stack(state,149)){
+  if(acc_state==ACC_BOUND&&carlink_reading_body&&carlink_message_type==6&&
+     acc_in.state==S98_DONE&&!acc_in.status&&acc_in.actual==carlink_read_size&&
+     acc_in.actual<=4096&&size>=acc_in.actual&&acc_in.buf==acc_in_page){
+   length=acc_in.actual;
+   if(crf_mode)hy_crf(acc_in.buf,length,1);
+   ok=CeSafeCopyMemory(output,acc_in.buf,length);
+  }
+  if(!unlock_stack(state))ok=FALSE;
+ }
+ ILCX(&control,0,1);
+ return ok&&CeSafeCopyMemory(returned,&length,4);
+}
+#endif
 BOOL WINAPI DllMain(HMODULE h,DWORD reason,void*reserved){(void)reserved;if(reason==1)instance=h;return TRUE;}
 DWORD WINAPI CAP_Init(DWORD reg,DWORD bus){STATE*s;DWORD result=0;(void)reg;(void)bus;
  if(ILCX(&control,1,0))return 0;
@@ -893,11 +1156,25 @@ void WINAPI CAP_PowerDown(DWORD ctx){
 BOOL WINAPI CAP_IOControl(DWORD ctx,DWORD code,void*input,DWORD inbytes,void*output,DWORD outbytes,DWORD*returned){
  STATE*s;DWORD n=0,step_req=0;BOOL ok=FALSE;WCHAR pin_path[MAX_PATH];
  if(returned&&!CeSafeCopyMemory(returned,&n,4)){SetLastError(87);return FALSE;}
+#ifdef IX35_CARLINK_DISPLAY
+ if(code==CAP_CARLINK_VIDEO_CHUNK)return ctx==CAP_MAGIC&&!inbytes&&carlink_copy_video(output,outbytes,returned);
+#endif
+#ifdef IX35_CARLINK_PIPE_TEST
+ if(code!=CAP_INFO&&code!=CAP_ARM&&code!=CAP_STOP&&code!=CAP_ACC
+#ifdef IX35_CARLINK_VIDEO
+    &&code!=CAP_CARLINK_HEARTBEAT
+#endif
+   ){SetLastError(87);return FALSE;}
+#endif
  if(code==CAP_SEND||code==CAP_RECV)return acc_io(ctx,code,input,inbytes,output,outbytes,returned);
  if(code==CAP_CACHE)return cache_io(ctx,input,inbytes,output,outbytes,returned);
- if(ctx!=CAP_MAGIC||!(code==CAP_INFO||code==CAP_ARM||code==CAP_STOP||code==CAP_STEP||code==CAP_ACC||code==CAP_ROUND)){SetLastError(87);return FALSE;}
+ if(ctx!=CAP_MAGIC||!(code==CAP_INFO||code==CAP_ARM||code==CAP_STOP||code==CAP_STEP||code==CAP_ACC||code==CAP_ROUND
+#ifdef IX35_CARLINK_VIDEO
+    ||code==CAP_CARLINK_HEARTBEAT
+#endif
+   )){SetLastError(87);return FALSE;}
  if(code==CAP_ARM){
-  if(!input||inbytes<4||inbytes>sizeof(pin_path)||(inbytes&1)||!CeSafeCopyMemory(pin_path,input,inbytes)||!path_valid(pin_path,inbytes/2-1,L"HyundaiCapture103.dll")){SetLastError(87);return FALSE;}
+  if(!input||inbytes<4||inbytes>sizeof(pin_path)||(inbytes&1)||!CeSafeCopyMemory(pin_path,input,inbytes)||!path_valid(pin_path,inbytes/2-1,HY_CAPTURE_DLL)){SetLastError(87);return FALSE;}
  }else if(code==CAP_STEP){if(!input||inbytes!=4||!CeSafeCopyMemory(&step_req,input,4)){SetLastError(87);return FALSE;}}
  else if(inbytes){SetLastError(87);return FALSE;}
  if(!output||outbytes<sizeof(CAP_REPORT)||!returned){SetLastError(122);return FALSE;}
@@ -908,6 +1185,9 @@ BOOL WINAPI CAP_IOControl(DWORD ctx,DWORD code,void*input,DWORD inbytes,void*out
  if(code==CAP_ARM)arm(s,pin_path);else if(code==CAP_STOP)stop(s);
  else if(code==CAP_STEP)s98_request(s,step_req);
  else if(code==CAP_ACC)acc_request(s);
+#ifdef IX35_CARLINK_VIDEO
+ else if(code==CAP_CARLINK_HEARTBEAT)carlink_request_heartbeat(s);
+#endif
  else if(code==CAP_ROUND)next_round(s);
 #ifdef N57_MODEL_ONLY
  else if(session_halted||(session_retained&&model_is_revoked()))retained_stop(s);else model_info(s);

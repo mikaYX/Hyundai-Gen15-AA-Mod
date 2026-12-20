@@ -191,6 +191,7 @@ static BOOL hl_hello(DWORD mode,DWORD wait_ms){
  }
  return TRUE;
 }
+#ifndef IX35_BRIDGE
 /* Radio clock from the phone, only when the user turned it on in the launcher's menu (NAVCTL.clock_mode; meant for
  * radios whose GPS does not work any more and never sets the clock). SetSystemTime with the phone's UTC time, the
  * radio's own time zone applies on top; Lisa stores the system time in the MICOM when the ignition goes off. */
@@ -241,6 +242,7 @@ static BOOL hl_open_version(DWORD*major,DWORD*minor,DWORD*status){
  consume(12);
  return TRUE;
 }
+#endif
 /* End of the attempt: BYE so the relay closes its TCP connection (Android Auto ends the projection). */
 static void hl_close(void){
  DWORD i,k;
@@ -249,6 +251,7 @@ static void hl_close(void){
  for(i=0;i<50;i++){if(hl_cap_send(hl_ctl,k)!=0)break;hl_pump();Sleep(10);}
  hl_up=0;
 }
+#ifndef IX35_BRIDGE
 /* v14: after the attempt, while the phone is still attached, the report so far goes to the relay app (files mode):
  * it lands in the phone's Download/HyundaiRaporty/<date_time>/ - no stick needed (the stick copy stays as a fallback).
  * Record: "HLF1", u16 name length, name, u32 size, data; "HLFE" ends. The report file is closed while it is read
@@ -333,3 +336,4 @@ static void hl_report(void){
  if(hl_bye_reason[0]){add(L"BYE reason: ");astr_hl(hl_bye_reason);add(L"\r\n");}
  hl_usb_report();
 }
+#endif
